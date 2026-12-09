@@ -1,5 +1,5 @@
 // 신청자 화면
-import { layoutBack, toSvg, buildPdf, buildDigitalPdf, loadFonts, fieldsFromRecord, THEMES } from './card.js';
+import { layoutBack, toSvg, buildPdf, buildDigitalPdf, digitalBackSvg, loadFonts, fieldsFromRecord, THEMES } from './card.js';
 import { createCardForm } from './form.js';
 import { call, session, DEMO, bytesToBase64 } from './api.js';
 import { ask, busy } from './ui.js';
@@ -116,8 +116,9 @@ async function makePdf() {
   return { bytes: await buildPdf(PDFLib, template, layout, { title: `TELEPIX 명함 ${fields.krName}` }), layout };
 }
 
+// bytes 는 PDF 바이트 또는 Blob(그림 등)
 function download(bytes, name) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  const url = URL.createObjectURL(bytes instanceof Blob ? bytes : new Blob([bytes], { type: 'application/pdf' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
@@ -169,14 +170,14 @@ $('logout').addEventListener('click', () => { session.clear(); location.reload()
 
 $('memo').addEventListener('input', saveDraft);
 
-// SVG → PNG 바이트 (디지털 명함용). 가로 widthPx 픽셀, 세로는 SVG 비율대로.
-async function rasterize(svg, widthPx) {
+// SVG → PNG 바이트 (디지털 명함·명함 이미지용). 가로 widthPx 픽셀, 세로는 heightPx 또는 SVG 비율대로.
+async function rasterize(svg, widthPx, heightPx) {
   const img = new Image();
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   await img.decode();
   const c = document.createElement('canvas');
   c.width = widthPx;
-  c.height = Math.round(widthPx * img.naturalHeight / img.naturalWidth);
+  c.height = heightPx || Math.round(widthPx * img.naturalHeight / img.naturalWidth);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   const blob = await new Promise(r => c.toBlob(r, 'image/png'));
   return new Uint8Array(await blob.arrayBuffer());
@@ -199,6 +200,40 @@ $('btnDigital').addEventListener('click', async () => {
     });
   } finally { makingDigital = false; }
 });
+
+// 명함 이미지 받기: 앞면(미리 만든 그림)과 뒷면(지금 입력한 내용으로 그림)을 PNG로 보여 주고 각각 저장하게 한다.
+// 두 파일을 한 번에 내려받으면 브라우저가 막거나 묻는 경우가 있어 창을 띄우고 저장 버튼을 따로 둔다.
+const IMG_W = 1800, IMG_H = 1000; // 재단선 90×50mm, 1mm = 20px
+let images = null; // { front: Blob, back: Blob, name }
+let makingImages = false;
+$('btnImages').addEventListener('click', async () => {
+  if (makingImages) return;
+  makingImages = true;
+  try {
+    await busy('명함 이미지를 만드는 중…', async () => {
+      try {
+        await assetsReady;
+        const layout = currentLayout();
+        const { fields } = form.read();
+        const theme = THEMES[layout.type];
+        const [front, back] = await Promise.all([
+          fetch(theme.frontDigital).then(r => { if (!r.ok) throw new Error('앞면 그림을 받지 못했습니다.'); return r.blob(); }),
+          rasterize(digitalBackSvg(layout), IMG_W, IMG_H),
+        ]);
+        images = { front, back: new Blob([back], { type: 'image/png' }), name: `명함_${fields.krName || '이름없음'}` };
+        $('imgFront').src = theme.frontDigital;
+        $('imgBack').src = 'data:image/png;base64,' + bytesToBase64(back); // 휴대폰에서 길게 눌러 저장할 수 있게 data 주소로
+        $('imgModal').classList.remove('hidden');
+      } catch (err) { msg($('submitMsg'), '명함 이미지를 만들지 못했습니다: ' + err.message, 'err'); }
+    });
+  } finally { makingImages = false; }
+});
+const closeImages = () => $('imgModal').classList.add('hidden');
+$('imgClose').addEventListener('click', closeImages);
+$('imgModal').addEventListener('click', e => { if (e.target === $('imgModal')) closeImages(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('imgModal').classList.contains('hidden')) closeImages(); });
+$('saveFront').addEventListener('click', () => { if (images) download(images.front, `${images.name}_앞면.png`); });
+$('saveBack').addEventListener('click', () => { if (images) download(images.back, `${images.name}_뒷면.png`); });
 
 // 신청은 한 번에 하나만. 버튼을 누른 순간부터 끝날 때까지 다시 눌러도(엔터 포함) 무시한다.
 let submitting = false;
