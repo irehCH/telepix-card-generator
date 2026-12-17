@@ -63,7 +63,7 @@ const DEMO_PEOPLE = [
   { krName: '홍길동', enName: 'Gildong Hong', title: '선임연구원 | AI연구팀\nSenior Research Engineer | AI Research Team', email: 'gildong@demo.test', phone: '010-1234-5678', office: '서울' },
   { krName: '김하늘', enName: 'Haneul Kim', title: '매니저 | 경영지원팀\nManager | Management Support Team', email: 'haneul@demo.test', phone: '010-2345-6789', office: '대전' },
 ];
-const mem = { subs: [], files: {} };
+const mem = { subs: [], files: {}, prefs: {} };
 function load() { try { Object.assign(mem, JSON.parse(localStorage.getItem(DEMO_KEY)) || {}); } catch { /* */ } }
 function save() { try { localStorage.setItem(DEMO_KEY, JSON.stringify(mem)); } catch { /* 용량 초과 시 메모리에만 */ } }
 
@@ -73,8 +73,21 @@ function demoSignature(fields, type, pickup, image) {
   return JSON.stringify([f, type, pickup, image ? JSON.stringify({ mode: image.mode, invert: !!image.invert, data: image.data }) : '']);
 }
 
+// 실제 서버의 개인설정과 같게: 타입·수령 장소·체크박스(참/거짓)·이미지만. 없으면 가장 최근 신청에서
+function demoPrefsFrom(fields, type, pickup, image) {
+  const options = {};
+  for (const [k, v] of Object.entries(fields || {})) if (typeof v === 'boolean') options[k] = v;
+  return { type: type || 'basic', pickup: pickup || '', options, image: image || null };
+}
+function demoPrefs(email) {
+  if (mem.prefs && mem.prefs[email]) return mem.prefs[email];
+  const s = mem.subs.slice().reverse().find(x => x.email === email);
+  return s ? demoPrefsFrom(s.fields, s.type, s.pickup, s.image) : null;
+}
+
 async function demo(b) {
   load();
+  mem.prefs = mem.prefs || {};
   await new Promise(r => setTimeout(r, 200));
   const who = b.token && JSON.parse(atob(b.token));
   const isAdmin = who && who.role === 'admin';
@@ -85,7 +98,7 @@ async function demo(b) {
       // 실제 서버와 같게: 회사 도메인이면 코드 없이 통과
       const e = String(b.email || '').trim().toLowerCase();
       if (!e.endsWith('@demo.test')) return { ok: false, message: '@demo.test 이메일만 사용할 수 있습니다.' };
-      return { ok: true, token: btoa(JSON.stringify({ email: e, role: 'user' })), role: 'user', email: e, profile: DEMO_PEOPLE.find(p => p.email === e) || null, submissions: mine(e) };
+      return { ok: true, token: btoa(JSON.stringify({ email: e, role: 'user' })), role: 'user', email: e, profile: DEMO_PEOPLE.find(p => p.email === e) || null, submissions: mine(e), prefs: demoPrefs(e) };
     }
     case 'adminLogin':
       if (b.password !== DEMO_PASSWORD) return { ok: false, message: '비밀번호가 맞지 않습니다.' };
@@ -103,6 +116,7 @@ async function demo(b) {
       const id = 'D' + Date.now().toString(36);
       mem.files[id] = b.pdf;
       mem.subs.push({ id, createdAt: new Date().toISOString(), email: who.email, krName: b.fields.krName, enName: `${b.fields.enFirst} ${b.fields.enLast}`.trim(), warnings: (b.warnings || []).join('\n'), memo: b.memo || '', pickup: b.pickup || '', type: b.type || 'basic', image: b.image || null, fields: b.fields, submitKey: b.submitKey || null });
+      mem.prefs[who.email] = demoPrefsFrom(b.fields, b.type, b.pickup, b.image);
       save();
       return { ok: true, id, replaced: same.length, submissions: mine(who.email) };
     }
@@ -128,6 +142,7 @@ async function demo(b) {
       Object.assign(s, { fields: b.fields, type: b.type, pickup: b.pickup, image: b.image || null, adminMemo: b.adminMemo || '', warnings: (b.warnings || []).join('\n'),
         krName: b.fields.krName, enName: `${b.fields.enFirst} ${b.fields.enLast}`.trim(), updatedAt: new Date().toISOString() });
       mem.files[b.id] = b.pdf;
+      mem.prefs[s.email] = demoPrefsFrom(b.fields, b.type, b.pickup, b.image);
       save();
       return { ok: true };
     }

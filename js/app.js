@@ -81,7 +81,11 @@ async function enterEditor(res) {
     await form.fill(draft);
     $('memo').value = draft.memo || '';
   } else {
-    await form.fill({ fields: res.profile ? fieldsFromRecord(res.profile) : { email: res.email } });
+    // 글자 정보는 시트 기본정보에서, 타입·수령 장소·체크박스·이미지는 지난번 신청 때 쓴 설정(서버 개인설정)에서
+    const base = res.profile ? fieldsFromRecord(res.profile) : { email: res.email };
+    const p = res.prefs;
+    await form.fill(p ? { fields: { ...base, ...p.options, type: p.type }, pickup: p.pickup, image: p.image } : { fields: base });
+    if (p) msg($('submitMsg'), '지난번 신청 때 쓴 설정(명함 타입·수령 장소·이미지·옵션)을 불러왔습니다.');
   }
   renderMine(res.submissions);
   show('vEdit');
